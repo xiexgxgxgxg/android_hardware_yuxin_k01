@@ -56,7 +56,7 @@ int RIL_queryMyProxyIdByThread();
 
 namespace {
 
-constexpr const char* kVendorRilPath = "mtk-ril.so";
+constexpr const char* kVendorRilPath = "/vendor/lib64/k01-radio/mtk-ril.so";
 constexpr int kMtkChannelsPerSlot = 6;
 constexpr int kBootupRetryMax = 40;
 constexpr long kBootupRetryUs = 250000;
@@ -986,7 +986,7 @@ const RIL_RadioFunctions* RIL_Init(const AospRilEnv* env, int argc, char** argv)
     void (*register_legacy_sockets)(const RIL_RadioFunctions*) = nullptr;
     if (property_get_bool("ro.mtk_ims_support", false) &&
         getenv("ANDROID_SOCKET_rild_ims") != nullptr) {
-        g_legacy_socket_ril = dlopen("librilmtk.so", RTLD_NOW);
+        g_legacy_socket_ril = dlopen("/vendor/lib64/k01-radio/librilmtk.so", RTLD_NOW);
         if (g_legacy_socket_ril != nullptr) {
             auto start_legacy_loop = reinterpret_cast<void (*)()>(
                     dlsym(g_legacy_socket_ril, "RIL_startEventLoop"));
