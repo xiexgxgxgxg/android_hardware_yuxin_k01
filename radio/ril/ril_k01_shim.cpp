@@ -745,12 +745,12 @@ int definePdnCtx(const MtkPdnConfiguration* config, const char* apn, int protoco
     static const auto vendor_define = reinterpret_cast<DefinePdnFn>(
             dlsym(g_vendor_handle, "definePdnCtx"));
     MtkPdnConfiguration ims_config{};
-    if (g_legacy_socket_ril != nullptr && apn != nullptr && strcasecmp(apn, "ims") == 0) {
+    if (apn != nullptr && strcasecmp(apn, "ims") == 0) {
         if (config != nullptr) {
             ims_config = *config;
         }
-        // The MAL manager replaces the setup request's flags with its cached
-        // profile before constructing CGDCONT.
+        // Request P-CSCF discovery for framework IMS bearers too. The
+        // K01 uses PhhIms without a legacy MAL socket.
         ims_config.pcscf_discovery = 1;
         ims_config.ims_signaling = 1;
         config = &ims_config;
