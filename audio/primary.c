@@ -154,6 +154,11 @@ static int start_speaker(struct stub_stream_out *out)
         ALOGE("DL1 open failed: %s", out->pcm ? pcm_get_error(out->pcm) : "allocation");
         goto fail;
     }
+    /* The codec DAI latches the rate in prepare, before DAC power-up. */
+    if (pcm_prepare(out->pcm)) {
+        ALOGE("DL1 prepare failed: %s", pcm_get_error(out->pcm));
+        goto fail;
+    }
     out->mixer = mixer_open(0);
     if (!out->mixer) goto fail;
     /* The K01 PA is fed by the stereo headphone DACs. */
