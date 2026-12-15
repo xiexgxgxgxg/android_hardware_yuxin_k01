@@ -122,6 +122,8 @@ static void stop_speaker(struct stub_stream_out *out)
 {
     if (out->mixer) {
         struct mixer_ctl *amp = mixer_get_ctl_by_name(out->mixer, "Speaker_Amp_Switch");
+        struct mixer_ctl *ext = mixer_get_ctl_by_name(out->mixer, "Ext_Speaker_Amp_Switch");
+        if (ext) mixer_ctl_set_enum_by_string(ext, "Off");
         if (amp) mixer_ctl_set_enum_by_string(amp, "Off");
         mixer_close(out->mixer);
         out->mixer = NULL;
@@ -147,6 +149,9 @@ static int start_speaker(struct stub_stream_out *out)
     if (!out->mixer) goto fail;
     struct mixer_ctl *amp = mixer_get_ctl_by_name(out->mixer, "Speaker_Amp_Switch");
     if (!amp || mixer_ctl_set_enum_by_string(amp, "On") != 0) goto fail;
+    struct mixer_ctl *ext = mixer_get_ctl_by_name(out->mixer, "Ext_Speaker_Amp_Switch");
+    if (!ext || mixer_ctl_set_enum_by_string(ext, "On") != 0) goto fail;
+    usleep(25000);
     ALOGI("DL1 speaker started at %u Hz", out->sample_rate);
     return 0;
 fail:
@@ -191,7 +196,7 @@ static int out_set_volume(struct audio_stream_out *stream, float left,
                           float right)
 {
     ALOGV("out_set_volume: Left:%f Right:%f", left, right);
-    return 0;
+    return -ENOSYS;
 }
 
 static ssize_t out_write(struct audio_stream_out *stream, const void* buffer,
