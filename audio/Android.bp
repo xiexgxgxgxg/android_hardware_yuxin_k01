@@ -1,0 +1,9 @@
+cc_library_shared {
+    name: "audio.primary.mt6735",
+    relative_install_path: "hw",
+    proprietary: true,
+    srcs: ["primary.c"],
+    header_libs: ["libhardware_headers"],
+    shared_libs: ["liblog", "libtinyalsa"],
+    cflags: ["-Wall", "-Werror", "-Wno-unused-parameter"],
+}

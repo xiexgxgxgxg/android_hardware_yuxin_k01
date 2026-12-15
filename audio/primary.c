@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#define LOG_TAG "audio_hw_default"
+#define LOG_TAG "K01Audio"
 //#define LOG_NDEBUG 0
 
 #include <errno.h>
@@ -28,6 +28,7 @@
 
 #include <log/log.h>
 
+#include <tinyalsa/asoundlib.h>
 #include <hardware/audio.h>
 #include <hardware/hardware.h>
 #include <system/audio.h>
@@ -47,7 +48,9 @@ struct stub_audio_device {
 
 struct stub_stream_out {
     struct audio_stream_out stream;
-    int64_t last_write_time_us;
+    struct pcm *pcm;
+    struct mixer *mixer;
+    pthread_mutex_t lock;
     uint32_t sample_rate;
     audio_channel_mask_t channel_mask;
     audio_format_t format;
@@ -115,10 +118,48 @@ static int out_set_format(struct audio_stream *stream, audio_format_t format)
     return 0;
 }
 
+static void stop_speaker(struct stub_stream_out *out)
+{
+    if (out->mixer) {
+        struct mixer_ctl *amp = mixer_get_ctl_by_name(out->mixer, "Speaker_Amp_Switch");
+        if (amp) mixer_ctl_set_enum_by_string(amp, "Off");
+        mixer_close(out->mixer);
+        out->mixer = NULL;
+    }
+    if (out->pcm) {
+        pcm_close(out->pcm);
+        out->pcm = NULL;
+    }
+}
+
+static int start_speaker(struct stub_stream_out *out)
+{
+    struct pcm_config config = {
+        .channels = 2, .rate = out->sample_rate, .format = PCM_FORMAT_S16_LE,
+        .period_size = 1024, .period_count = 4,
+    };
+    out->pcm = pcm_open(0, 0, PCM_OUT, &config);
+    if (!out->pcm || !pcm_is_ready(out->pcm)) {
+        ALOGE("DL1 open failed: %s", out->pcm ? pcm_get_error(out->pcm) : "allocation");
+        goto fail;
+    }
+    out->mixer = mixer_open(0);
+    if (!out->mixer) goto fail;
+    struct mixer_ctl *amp = mixer_get_ctl_by_name(out->mixer, "Speaker_Amp_Switch");
+    if (!amp || mixer_ctl_set_enum_by_string(amp, "On") != 0) goto fail;
+    ALOGI("DL1 speaker started at %u Hz", out->sample_rate);
+    return 0;
+fail:
+    stop_speaker(out);
+    return -EIO;
+}
+
 static int out_standby(struct audio_stream *stream)
 {
-    ALOGV("out_standby");
-    // out->last_write_time_us = 0; unnecessary as a stale write time has same effect
+    struct stub_stream_out *out = (struct stub_stream_out *)stream;
+    pthread_mutex_lock(&out->lock);
+    stop_speaker(out);
+    pthread_mutex_unlock(&out->lock);
     return 0;
 }
 
@@ -143,7 +184,7 @@ static char * out_get_parameters(const struct audio_stream *stream, const char *
 static uint32_t out_get_latency(const struct audio_stream_out *stream)
 {
     ALOGV("out_get_latency");
-    return STUB_OUTPUT_BUFFER_MILLISECONDS;
+    return 4096 * 1000 / out_get_sample_rate(&stream->common);
 }
 
 static int out_set_volume(struct audio_stream_out *stream, float left,
@@ -156,32 +197,19 @@ static int out_set_volume(struct audio_stream_out *stream, float left,
 static ssize_t out_write(struct audio_stream_out *stream, const void* buffer,
                          size_t bytes)
 {
-    ALOGV("out_write: bytes: %zu", bytes);
-
-    /* XXX: fake timing for audio output */
     struct stub_stream_out *out = (struct stub_stream_out *)stream;
-    struct timespec t = { .tv_sec = 0, .tv_nsec = 0 };
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    const int64_t now = (t.tv_sec * 1000000000LL + t.tv_nsec) / 1000;
-    const int64_t elapsed_time_since_last_write = now - out->last_write_time_us;
-    int64_t sleep_time = bytes * 1000000LL / audio_stream_out_frame_size(stream) /
-               out_get_sample_rate(&stream->common) - elapsed_time_since_last_write;
-    if (sleep_time > 0) {
-        usleep(sleep_time);
-    } else {
-        // we don't sleep when we exit standby (this is typical for a real alsa buffer).
-        sleep_time = 0;
+    pthread_mutex_lock(&out->lock);
+    int rc = out->pcm ? 0 : start_speaker(out);
+    if (!rc && pcm_write(out->pcm, buffer, bytes) != 0) {
+        ALOGE("DL1 write failed: %s", pcm_get_error(out->pcm));
+        stop_speaker(out);
+        rc = -EIO;
     }
-    out->last_write_time_us = now + sleep_time;
-    // last_write_time_us is an approximation of when the (simulated) alsa
-    // buffer is believed completely full. The usleep above waits for more space
-    // in the buffer, but by the end of the sleep the buffer is considered
-    // topped-off.
-    //
-    // On the subsequent out_write(), we measure the elapsed time spent in
-    // the mixer. This is subtracted from the sleep estimate based on frames,
-    // thereby accounting for drain in the alsa buffer during mixing.
-    // This is a crude approximation; we don't handle underruns precisely.
+    pthread_mutex_unlock(&out->lock);
+    if (rc) {
+        usleep(bytes * 1000000ULL / (4 * out->sample_rate));
+        return rc;
+    }
     return bytes;
 }
 
@@ -391,9 +419,17 @@ static int adev_open_output_stream(struct audio_hw_device *dev,
     out->format = config->format;
     if (out->format == AUDIO_FORMAT_DEFAULT)
         out->format = STUB_DEFAULT_AUDIO_FORMAT;
-    out->frame_count = samples_per_milliseconds(
-                           STUB_OUTPUT_BUFFER_MILLISECONDS,
-                           out->sample_rate, 1);
+    if (out->channel_mask != AUDIO_CHANNEL_OUT_STEREO ||
+        out->format != AUDIO_FORMAT_PCM_16_BIT ||
+        (out->sample_rate != 44100 && out->sample_rate != 48000)) {
+        config->sample_rate = 44100;
+        config->channel_mask = AUDIO_CHANNEL_OUT_STEREO;
+        config->format = AUDIO_FORMAT_PCM_16_BIT;
+        free(out);
+        return -EINVAL;
+    }
+    pthread_mutex_init(&out->lock, NULL);
+    out->frame_count = 1024;
 
     ALOGV("adev_open_output_stream: sample_rate: %u, channels: %x, format: %d,"
           " frames: %zu", out->sample_rate, out->channel_mask, out->format,
@@ -406,6 +442,8 @@ static void adev_close_output_stream(struct audio_hw_device *dev,
                                      struct audio_stream_out *stream)
 {
     ALOGV("adev_close_output_stream...");
+    out_standby(&stream->common);
+    pthread_mutex_destroy(&((struct stub_stream_out *)stream)->lock);
     free(stream);
 }
 
@@ -618,7 +656,7 @@ struct audio_module HAL_MODULE_INFO_SYM = {
         .module_api_version = AUDIO_MODULE_API_VERSION_0_1,
         .hal_api_version = HARDWARE_HAL_API_VERSION,
         .id = AUDIO_HARDWARE_MODULE_ID,
-        .name = "Default audio HW HAL",
+        .name = "K01 MT6735 audio HAL",
         .author = "The Android Open Source Project",
         .methods = &hal_module_methods,
     },
