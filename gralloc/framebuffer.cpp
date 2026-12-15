@@ -78,44 +78,32 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
     private_module_t* m = reinterpret_cast<private_module_t*>(
             dev->common.module);
 
-    if (hnd->flags & private_handle_t::PRIV_FLAGS_FRAMEBUFFER) {
-        const size_t offset = hnd->base - m->framebuffer->base;
-        m->info.activate = FB_ACTIVATE_VBL;
-        m->info.yoffset = offset / m->finfo.line_length;
-        if (ioctl(m->framebuffer->fd, FBIOPUT_VSCREENINFO, &m->info) == -1) {
-            ALOGE("FBIOPUT_VSCREENINFO failed");
-            m->base.unlock(&m->base, buffer);
-            return -errno;
-        }
-        m->currentBuffer = buffer;
-
-    } else {
-        // If we can't do the page_flip, just copy the buffer to the front
-        // FIXME: use copybit HAL instead of memcpy
-
-        void* fb_vaddr;
-        void* buffer_vaddr;
-
-        m->base.lock(&m->base, m->framebuffer,
-                GRALLOC_USAGE_SW_WRITE_RARELY,
-                0, 0, m->info.xres, m->info.yres,
-                &fb_vaddr);
-
-        m->base.lock(&m->base, buffer,
-                GRALLOC_USAGE_SW_READ_RARELY,
-                0, 0, m->info.xres, m->info.yres,
-                &buffer_vaddr);
-
-        memcpy(fb_vaddr, buffer_vaddr, m->finfo.line_length * m->info.yres);
-
-        m->base.unlock(&m->base, buffer);
-        m->base.unlock(&m->base, m->framebuffer);
+    // MTK's 240-pixel panel stores 256 pixels per scanline. The
+    // composer imports the ashmem handle before calling post().
+    const size_t widthBytes = m->info.xres * 4;
+    const size_t height = m->info.yres;
+    const size_t pitch = m->finfo.line_length;
+    if (!height || !pitch || !hnd->base || hnd->rowBytes <= 0 || hnd->size <= 0 ||
+        m->info.bits_per_pixel != 32 || widthBytes > pitch ||
+        widthBytes > size_t(hnd->rowBytes) ||
+        height > size_t(hnd->size) / size_t(hnd->rowBytes) ||
+        !m->numBuffers || pitch * height > size_t(m->framebuffer->size) / m->numBuffers) {
+        return -EINVAL;
     }
-
+    const unsigned page = (m->info.yoffset / height + 1) % m->numBuffers;
+    auto* dst = reinterpret_cast<uint8_t*>(m->framebuffer->base) + page * pitch * height;
+    const auto* src = reinterpret_cast<const uint8_t*>(hnd->base);
+    for (size_t y = 0; y < height; ++y) {
+        memcpy(dst + y * pitch, src + y * hnd->rowBytes, widthBytes);
+    }
+    m->info.yoffset = page * height;
+    m->info.activate = FB_ACTIVATE_VBL;
+    if (ioctl(m->framebuffer->fd, FBIOPAN_DISPLAY, &m->info) < 0) {
+        ALOGE("Unable to pan the K01 framebuffer: %s", strerror(errno));
+        return -errno;
+    }
     return 0;
 }
-
-/*****************************************************************************/
 
 int mapFrameBufferLocked(struct private_module_t* module, int format)
 {
@@ -210,9 +198,9 @@ int mapFrameBufferLocked(struct private_module_t* module, int format)
      * division-by-0 here (SIGFPE on ARM) */
     int refreshRate = refreshQuotient > 0 ? (int)(1000000000000000LLU / refreshQuotient) : 0;
 
-    if (refreshRate == 0) {
-        // bleagh, bad info from the driver
-        refreshRate = 60*1000;  // 60 Hz
+    if (refreshRate < 10000 || refreshRate > 120000) {
+        // The K01 command-mode panel reports an invalid pixel clock.
+        refreshRate = 45150;  // Panel rate supplied by the K01 bootloader.
     }
 
     if (int(info.width) <= 0 || int(info.height) <= 0) {

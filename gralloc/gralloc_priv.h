@@ -77,6 +77,7 @@ struct private_handle_t {
     // FIXME: the attributes below should be out-of-line
     uint64_t base __attribute__((aligned(8)));
     int     pid;
+    int     rowBytes;
 
 #ifdef __cplusplus
     static inline int sNumInts() {
@@ -87,7 +88,7 @@ struct private_handle_t {
 
     private_handle_t(int fd, int size, int flags) :
         fd(fd), magic(sMagic), flags(flags), size(size), offset(0),
-        base(0), pid(getpid())
+        base(0), pid(getpid()), rowBytes(0)
     {
         version = sizeof(native_handle);
         numInts = sNumInts();
