@@ -20,7 +20,7 @@ for lib in ccci_util nvram custom_nvram nvram_platform nvram_sec mtk_drvb aed mr
 done
 adb shell "chmod 755 $dir/bin/ccci_*"
 for service in ccci_fsd ccci_mdinit; do
-    adb shell "cd $dir && nohup unshare -m sh ccci-v5.sh $service >$dir/$service.log 2>&1 </dev/null &"
+    adb shell "cd $dir || exit 1; nohup unshare -m sh ccci-v5.sh $service >$dir/$service.log 2>&1 </dev/null &"
     sleep 1
     adb shell "pidof $service"
 done
