@@ -118,13 +118,22 @@ static int out_set_format(struct audio_stream *stream, audio_format_t format)
     return 0;
 }
 
+static int set_control(struct mixer *mixer, const char *name, const char *value)
+{
+    struct mixer_ctl *ctl = mixer_get_ctl_by_name(mixer, name);
+    if (!ctl || mixer_ctl_set_enum_by_string(ctl, value)) {
+        ALOGE("Cannot set %s to %s", name, value);
+        return -EIO;
+    }
+    return 0;
+}
+
 static void stop_speaker(struct stub_stream_out *out)
 {
     if (out->mixer) {
-        struct mixer_ctl *amp = mixer_get_ctl_by_name(out->mixer, "Speaker_Amp_Switch");
-        struct mixer_ctl *ext = mixer_get_ctl_by_name(out->mixer, "Ext_Speaker_Amp_Switch");
-        if (ext) mixer_ctl_set_enum_by_string(ext, "Off");
-        if (amp) mixer_ctl_set_enum_by_string(amp, "Off");
+        set_control(out->mixer, "Ext_Speaker_Amp_Switch", "Off");
+        set_control(out->mixer, "Audio_Amp_R_Switch", "Off");
+        set_control(out->mixer, "Audio_Amp_L_Switch", "Off");
         mixer_close(out->mixer);
         out->mixer = NULL;
     }
@@ -147,11 +156,12 @@ static int start_speaker(struct stub_stream_out *out)
     }
     out->mixer = mixer_open(0);
     if (!out->mixer) goto fail;
-    struct mixer_ctl *amp = mixer_get_ctl_by_name(out->mixer, "Speaker_Amp_Switch");
-    if (!amp || mixer_ctl_set_enum_by_string(amp, "On") != 0) goto fail;
-    struct mixer_ctl *ext = mixer_get_ctl_by_name(out->mixer, "Ext_Speaker_Amp_Switch");
-    if (!ext || mixer_ctl_set_enum_by_string(ext, "On") != 0) goto fail;
-    usleep(25000);
+    /* The K01 PA is fed by the stereo headphone DACs. */
+    if (set_control(out->mixer, "Audio_Amp_R_Switch", "On") ||
+        set_control(out->mixer, "Audio_Amp_L_Switch", "On") ||
+        set_control(out->mixer, "Headset_PGAL_GAIN", "0Db") ||
+        set_control(out->mixer, "Headset_PGAR_GAIN", "0Db") ||
+        set_control(out->mixer, "Ext_Speaker_Amp_Switch", "On")) goto fail;
     ALOGI("DL1 speaker started at %u Hz", out->sample_rate);
     return 0;
 fail:
