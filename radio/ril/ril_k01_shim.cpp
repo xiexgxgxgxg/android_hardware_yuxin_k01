@@ -61,6 +61,8 @@ constexpr int kMtkChannelsPerSlot = 6;
 constexpr int kBootupRetryMax = 40;
 constexpr long kBootupRetryUs = 250000;
 constexpr size_t kMtkDataCallStride = 4176;
+constexpr int kMtkRegistrationSuspended = 3024;
+constexpr int kMtkResumeRegistration = 2065;
 constexpr int kMtkSetCallIndication = 2086;
 constexpr int kMtkIncomingCall = 3042;
 constexpr int kMtkImsCallInfo = 3049;
@@ -269,6 +271,26 @@ bool ims_voice_enabled(int slot) {
            property_get_bool("ril.k01.ims_voice", false) &&
            (!property_get_bool("ro.debuggable", false) ||
             property_get_bool("debug.k01.ims_voice", true));
+}
+
+// The stock framework resolves world-mode selection before resuming EMSR.
+// K01 has one fixed LWG modem. Complete the handshake on the originating
+// socket and keep the request off the modem reader thread.
+struct RegistrationResume {
+    const int* command = &kMtkResumeRegistration;
+    int reserved[8] = {};
+    int session;
+    RIL_SOCKET_ID socket;
+};
+
+void resume_registration(void* param) {
+    auto* job = static_cast<RegistrationResume*>(param);
+    {
+        std::lock_guard<std::mutex> lock(g_token_mutex);
+        g_token_info[job] = {kMtkResumeRegistration, job->socket, 0};
+    }
+    g_vendor_funcs->onRequest(kMtkResumeRegistration, &job->session,
+                              sizeof(job->session), job, job->socket);
 }
 
 // Vendor request 2086 permits ringing. Only the Android dialer issues ANSWER.
@@ -829,6 +851,12 @@ void RIL_onRequestComplete(RIL_Token t, RIL_Errno e, void* response, size_t resp
         }
     }
 
+    if (request == kMtkResumeRegistration) {
+        delete static_cast<RegistrationResume*>(t);
+        RLOGI("Registration resume completed on socket %d, result %d", socket_id, e);
+        return;
+    }
+
     if (request == kMtkSetCallIndication) {
         delete static_cast<RingPermission*>(t);
         RLOGI("IMS ringing permission completed on socket %d, result %d", socket_id, e);
@@ -1067,6 +1095,16 @@ void RIL_onUnsolicitedResponseSocket(int unsolResponse, const void* data,
         slot >= 0 && slot < SIM_COUNT) {
         g_ims_voice_registered[slot].store(false);
         g_lte_registration[slot].store(0);
+    }
+    if (unsolResponse == kMtkRegistrationSuspended) {
+        if (data && datalen == sizeof(int) && slot >= 0 && slot < SIM_COUNT &&
+            g_vendor_funcs && g_aosp_env) {
+            auto job = std::make_unique<RegistrationResume>();
+            memcpy(&job->session, data, sizeof(job->session));
+            job->socket = socket_id;
+            schedule_timed_callback(resume_registration, job.release(), 0);
+        }
+        return;
     }
     if (unsolResponse == kMtkIncomingCall) {
         on_incoming_voice(data, datalen, socket_id);
