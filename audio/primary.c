@@ -159,8 +159,8 @@ static int start_speaker(struct stub_stream_out *out)
     /* The K01 PA is fed by the stereo headphone DACs. */
     if (set_control(out->mixer, "Audio_Amp_R_Switch", "On") ||
         set_control(out->mixer, "Audio_Amp_L_Switch", "On") ||
-        set_control(out->mixer, "Headset_PGAL_GAIN", "0Db") ||
-        set_control(out->mixer, "Headset_PGAR_GAIN", "0Db") ||
+        set_control(out->mixer, "Headset_PGAL_GAIN", "8Db") ||
+        set_control(out->mixer, "Headset_PGAR_GAIN", "8Db") ||
         set_control(out->mixer, "Ext_Speaker_Amp_Switch", "On")) goto fail;
     ALOGI("DL1 speaker started at %u Hz", out->sample_rate);
     return 0;
