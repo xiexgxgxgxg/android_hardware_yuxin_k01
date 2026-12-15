@@ -49,6 +49,7 @@ struct stub_audio_device {
 struct stub_stream_out {
     struct audio_stream_out stream;
     struct pcm *pcm;
+    int32_t samples[512 * 2];
     struct mixer *mixer;
     pthread_mutex_t lock;
     uint32_t sample_rate;
@@ -146,8 +147,8 @@ static void stop_speaker(struct stub_stream_out *out)
 static int start_speaker(struct stub_stream_out *out)
 {
     struct pcm_config config = {
-        .channels = 2, .rate = out->sample_rate, .format = PCM_FORMAT_S16_LE,
-        .period_size = 1024, .period_count = 4,
+        .channels = 2, .rate = out->sample_rate, .format = PCM_FORMAT_S32_LE,
+        .period_size = 512, .period_count = 4, .avail_min = 512,
     };
     out->pcm = pcm_open(0, 0, PCM_OUT, &config);
     if (!out->pcm || !pcm_is_ready(out->pcm)) {
@@ -164,8 +165,8 @@ static int start_speaker(struct stub_stream_out *out)
     /* The K01 PA is fed by the stereo headphone DACs. */
     if (set_control(out->mixer, "Audio_Amp_R_Switch", "On") ||
         set_control(out->mixer, "Audio_Amp_L_Switch", "On") ||
-        set_control(out->mixer, "Headset_PGAL_GAIN", "8Db") ||
-        set_control(out->mixer, "Headset_PGAR_GAIN", "8Db") ||
+        set_control(out->mixer, "Headset_PGAL_GAIN", "0Db") ||
+        set_control(out->mixer, "Headset_PGAR_GAIN", "0Db") ||
         set_control(out->mixer, "Ext_Speaker_Amp_Switch", "On")) goto fail;
     ALOGI("DL1 speaker started at %u Hz", out->sample_rate);
     return 0;
@@ -204,7 +205,7 @@ static char * out_get_parameters(const struct audio_stream *stream, const char *
 static uint32_t out_get_latency(const struct audio_stream_out *stream)
 {
     ALOGV("out_get_latency");
-    return 4096 * 1000 / out_get_sample_rate(&stream->common);
+    return 2048 * 1000 / out_get_sample_rate(&stream->common);
 }
 
 static int out_set_volume(struct audio_stream_out *stream, float left,
@@ -220,10 +221,21 @@ static ssize_t out_write(struct audio_stream_out *stream, const void* buffer,
     struct stub_stream_out *out = (struct stub_stream_out *)stream;
     pthread_mutex_lock(&out->lock);
     int rc = out->pcm ? 0 : start_speaker(out);
-    if (!rc && pcm_write(out->pcm, buffer, bytes) != 0) {
-        ALOGE("DL1 write failed: %s", pcm_get_error(out->pcm));
-        stop_speaker(out);
-        rc = -EIO;
+    /* DL1 takes signed 24-bit samples in the low bits of 32-bit slots. */
+    const int16_t *input = buffer;
+    size_t remaining = bytes / sizeof(*input);
+    while (!rc && remaining) {
+        size_t count = sizeof(out->samples) / sizeof(out->samples[0]);
+        if (count > remaining) count = remaining;
+        for (size_t i = 0; i < count; ++i)
+            out->samples[i] = (int32_t)input[i] * 256;
+        if (pcm_write(out->pcm, out->samples, count * sizeof(out->samples[0]))) {
+            ALOGE("DL1 write failed: %s", pcm_get_error(out->pcm));
+            stop_speaker(out);
+            rc = -EIO;
+        }
+        input += count;
+        remaining -= count;
     }
     pthread_mutex_unlock(&out->lock);
     if (rc) {
@@ -449,7 +461,7 @@ static int adev_open_output_stream(struct audio_hw_device *dev,
         return -EINVAL;
     }
     pthread_mutex_init(&out->lock, NULL);
-    out->frame_count = 1024;
+    out->frame_count = 512;
 
     ALOGV("adev_open_output_stream: sample_rate: %u, channels: %x, format: %d,"
           " frames: %zu", out->sample_rate, out->channel_mask, out->format,
