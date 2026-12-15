@@ -10,3 +10,4 @@ PRODUCT_PACKAGES += \
     android.hardware.memtrack@1.0-impl \
     android.hardware.memtrack@1.0-service
 PRODUCT_PACKAGES += android.hardware.bluetooth@1.0-service.k01 libbtnvm
+PRODUCT_PACKAGES += k01_md_gate libril_k01_shim

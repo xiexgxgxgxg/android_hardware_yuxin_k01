@@ -1,0 +1,7 @@
+cc_binary {
+    name: "k01_md_gate",
+    vendor: true,
+    srcs: ["md_gate.cpp"],
+    shared_libs: ["libbase", "liblog"],
+    cflags: ["-Wall", "-Werror"],
+}
