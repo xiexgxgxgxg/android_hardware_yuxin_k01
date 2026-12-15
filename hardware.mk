@@ -9,3 +9,4 @@ PRODUCT_PACKAGES += \
     android.hardware.light@2.0-service \
     android.hardware.memtrack@1.0-impl \
     android.hardware.memtrack@1.0-service
+PRODUCT_PACKAGES += android.hardware.bluetooth@1.0-service.k01 libbtnvm

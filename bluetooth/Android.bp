@@ -1,0 +1,7 @@
+cc_library_shared {
+    name: "libbtnvm",
+    vendor: true,
+    compile_multilib: "32",
+    srcs: ["bt_nvram.c"],
+    cflags: ["-Wall", "-Werror"],
+}
