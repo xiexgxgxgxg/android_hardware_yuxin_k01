@@ -4,13 +4,10 @@
 #include <string_view>
 
 namespace k01 {
-// simswitch is one-based. Reject transient SIM states and the old slot
-// while the modem is handing over its one LTE protocol.
+// Slot 2 shares the microSD tray. Only slot 1 can own the IMS voice stack.
 inline int primary_slot(std::string_view state, int owner) {
-    if (owner < 1 || owner > 2) return -1;
-    if (state == "LOADED,LOADED") return owner - 1;
-    if (owner == 1 && state == "LOADED,ABSENT") return 0;
-    if (owner == 2 && state == "ABSENT,LOADED") return 1;
+    if (owner == 1 && (state == "LOADED,ABSENT" || state == "LOADED,LOADED"))
+        return 0;
     return -1;
 }
 
